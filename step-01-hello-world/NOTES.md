@@ -57,7 +57,43 @@ Public MCP endpoint:
 ## Client integrations
 
 - **Claude Desktop:** Connected successfully and verified.
+  - The `Uzmahamed26 greet tool call` chat used the `Uzmahamed26 MCP` connector.
+  - Calling `Greet` with `Uzma` returned `Hello, Uzma!`.
 - **ChatGPT:** Connected successfully as a custom MCP server and verified.
+  - The custom connector is named `Uzmahamed26 MCP`.
+  - The connector URL is `https://learn-mcp-step-01.uzmahmed26.workers.dev/mcp`.
+  - Authorization is not required.
+  - The `greet` tool successfully returned `Hello, Uzma!`.
+  - The `get_time` tool successfully returned the current time for `Asia/Karachi` (PKT, UTC+5).
+
+### ChatGPT integration screenshots
+
+#### Custom MCP connector details
+
+![ChatGPT MCP connector details](./chatgpt_mcp.png)
+
+The connector is registered with the public MCP endpoint and shows no authorization requirement.
+
+#### ChatGPT calling the greet tool
+
+![ChatGPT greet tool result](./chatgpt.png)
+
+In ChatGPT, the prompt asked the `Uzmahamed26 MCP` connector to call `greet` with the name `Uzma`. The tool completed successfully and returned `Hello, Uzma!`.
+
+#### ChatGPT calling greet and get_time
+
+![ChatGPT MCP tool calls](./chatgpt_chat.png)
+
+The chat verified both tools:
+
+- `greet` with `Uzma` returned `Hello, Uzma!`.
+- `get_time` with `Asia/Karachi` returned the Karachi local time and date information.
+
+### Claude Desktop integration screenshot
+
+![Claude Desktop greet tool result](./claude.png)
+
+Claude loaded the `Uzmahamed26 MCP` connector and used the `greet` tool. The request used `Uzma` as the name, and the response was `Hello, Uzma!`.
 
 ## Practice
 
