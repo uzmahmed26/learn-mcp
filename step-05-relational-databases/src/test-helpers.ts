@@ -5,7 +5,8 @@ import { createWorker, type Authenticator } from "./index";
 // reads "who is calling" from headers, but everything after authentication
 // (role lookup in D1, scoped KV keys, admin check) is the real production code.
 
-// The Worker test runtime applies the migration configured in wrangler.jsonc.
+// The Worker test runtime gets its D1 binding from cloudflare.config.ts
+// (see the Workers project in vitest.config.mts).
 const schema = [
   "CREATE TABLE IF NOT EXISTS user (id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT NOT NULL)",
   "CREATE TABLE IF NOT EXISTS organization (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, created_at INTEGER NOT NULL)",

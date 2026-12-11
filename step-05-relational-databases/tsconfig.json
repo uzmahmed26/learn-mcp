@@ -9,8 +9,8 @@
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true,
-    "types": ["./worker-configuration.d.ts", "node"],
+    "types": ["node"],
     "lib": ["ES2025"]
   },
-  "include": ["src"]
+  "include": ["src", ".cloudflare/types"]
 }
