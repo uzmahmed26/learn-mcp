@@ -1,0 +1,12 @@
+# Copy this file to .dev.vars for local development. Never commit .dev.vars.
+# Generate a fresh secret with:  openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-with-a-long-random-string
+# Public origin of the Worker: http://localhost:8787 locally, the workers.dev URL when deployed
+BETTER_AUTH_URL=http://localhost:8787
+# Neon Postgres connection string for sales data (replace with your Neon branch URI)
+DATABASE_URL=postgresql://user:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require
+# Optional dedicated test database URL for running real Postgres integration tests
+# TEST_DATABASE_URL=postgresql://user:password@ep-example.us-east-2.aws.neon.tech/neondb_test?sslmode=require
+# Optional HTTPS endpoint of the external Node.js CIMD fetch service
+# CIMD_FETCH_SERVICE_URL=https://replace-with-service-host/v1/cimd/fetch
+# CIMD_FETCH_HMAC_SECRET=replace-with-a-random-secret-at-least-32-bytes
