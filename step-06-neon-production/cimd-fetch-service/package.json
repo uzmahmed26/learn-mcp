@@ -1,0 +1,12 @@
+{
+  "name": "step-04-cimd-fetch-service-poc",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@better-auth/cimd": "1.7.30"
+  }
+}

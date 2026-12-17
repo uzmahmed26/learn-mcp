@@ -1,0 +1,26 @@
+# Copy this file to .dev.vars for local development. Never commit .dev.vars.
+# Generate a fresh secret with:  openssl rand -base64 32
+BETTER_AUTH_SECRET=replace-with-a-long-random-string
+# Public origin of the Worker: http://localhost:8787 locally, the workers.dev URL when deployed
+BETTER_AUTH_URL=http://localhost:8787
+# OWNER connection string for local scripts ONLY (db:migrate, db:seed). The deployed
+# Worker never reads this: it reaches Neon through the HYPERDRIVE binding instead.
+# Locally this points at the "dev" Neon branch as the owner role.
+DATABASE_URL=postgresql://owner:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require
+# Password for the step06_connector role. scripts/migrate.mjs applies it with
+# ALTER ROLE after migration 005; it is never written into any .sql file.
+STEP06_CONNECTOR_PASSWORD=replace-with-the-connector-role-password
+# Hyperdrive local connection string for `cf dev`: the Worker connects straight to
+# the "dev" Neon branch as step06_connector, bypassing the deployed Hyperdrive pool.
+# cf reads this from your shell environment or a git-ignored .env file (not .dev.vars).
+# CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE=postgresql://step06_connector:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require
+# Live RLS matrix tests (src/rls-matrix.test.ts) run against the dev branch with
+# migrations 005-007 applied. TEST_DATABASE_URL is the CONNECTOR role; the owner
+# URL is only used to seed/check fixtures and is skipped unless both are set.
+# TEST_DATABASE_URL=postgresql://step06_connector:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require
+# TEST_OWNER_DATABASE_URL=postgresql://owner:password@ep-example.us-east-2.aws.neon.tech/neondb?sslmode=require
+# Set STEP06_PLANT_BUGS=1 to run the planted-bug demonstrations (src/rls-planted-bugs.test.ts).
+# STEP06_PLANT_BUGS=1
+# Optional HTTPS endpoint of the external Node.js CIMD fetch service
+# CIMD_FETCH_SERVICE_URL=https://replace-with-service-host/v1/cimd/fetch
+# CIMD_FETCH_HMAC_SECRET=replace-with-a-random-secret-at-least-32-bytes

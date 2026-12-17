@@ -1,0 +1,398 @@
+diff --git a/node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs b/node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
+index 1923550..6d8e0e9 100644
+--- a/node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
++++ b/node_modules/@modelcontextprotocol/server/dist/listenRouter-Bartj63y.mjs
+@@ -126,6 +126,8 @@ function serverEventToNotification(event) {
+ //#region src/server/listenRouter.ts
+ /** Default capacity guard: refuse a new subscription when this many are already open. */
+ const DEFAULT_MAX_SUBSCRIPTIONS = 1024;
++const DEFAULT_NOTIFICATION_PUMP_MS = 25;
++const DEFAULT_MAX_PENDING_NOTIFICATIONS = 64;
+ function jsonRpcError(id, code, message) {
+ 	return Response.json({
+ 		jsonrpc: "2.0",
+@@ -163,6 +165,8 @@ function createListenRouter(options) {
+ 	const { bus, onerror } = options;
+ 	const maxSubscriptions = options.maxSubscriptions ?? DEFAULT_MAX_SUBSCRIPTIONS;
+ 	const keepAliveMs = options.keepAliveMs ?? DEFAULT_SSE_KEEP_ALIVE_MS;
++	const notificationPumpMs = options.notificationPumpMs ?? DEFAULT_NOTIFICATION_PUMP_MS;
++	const maxPendingNotifications = options.maxPendingNotifications ?? DEFAULT_MAX_PENDING_NOTIFICATIONS;
+ 	const open = /* @__PURE__ */ new Set();
+ 	function serve(message, signal, capabilities, serverInfo) {
+ 		if (open.size >= maxSubscriptions) {
+@@ -178,25 +182,54 @@ function createListenRouter(options) {
+ 		let closed = false;
+ 		let unsubscribe;
+ 		let keepAliveTimer;
++		let notificationPumpTimer;
+ 		let abortCleanup;
+-		const writeFrame = (frame) => {
++		let acknowledgement = stampSubscriptionId({
++			method: "notifications/subscriptions/acknowledged",
++			params: { notifications: honored }
++		}, subscriptionId);
++		let keepAlivePending = false;
++		let closeRequested = false;
++		let abortRequested = false;
++		let pendingError;
++		const pendingNotifications = [];
++		let teardown;
++		const reportError = (error) => {
++			try {
++				onerror?.(error instanceof Error ? error : new Error(String(error)));
++			} catch {}
++		};
++		const cleanup = () => {
+ 			if (closed) return;
++			closed = true;
+ 			try {
+-				controller.enqueue(encoder.encode(frame));
++				unsubscribe?.();
+ 			} catch (error) {
+-				onerror?.(error instanceof Error ? error : new Error(String(error)));
++				reportError(error);
+ 			}
++			if (keepAliveTimer !== void 0) clearInterval(keepAliveTimer);
++			if (notificationPumpTimer !== void 0) clearInterval(notificationPumpTimer);
++			abortCleanup?.();
++			open.delete(teardown);
+ 		};
+-		const writeNotification = (method, params) => {
+-			writeFrame(`event: message\ndata: ${JSON.stringify({
+-				jsonrpc: "2.0",
+-				method,
+-				params
+-			})}\n\n`);
++		const writeFrame = (frame) => {
++			if (closed) return false;
++			try {
++				controller.enqueue(encoder.encode(frame));
++				return true;
++			} catch (error) {
++				cleanup();
++				reportError(error);
++				return false;
++			}
+ 		};
+-		const teardown = (graceful) => {
+-			if (closed) return;
+-			if (graceful) writeFrame(`event: message\ndata: ${JSON.stringify({
++		const writeNotification = (method, params) => writeFrame(`event: message\ndata: ${JSON.stringify({
++			jsonrpc: "2.0",
++			method,
++			params
++		})}\n\n`);
++		const finish = (graceful) => {
++			if (graceful && !writeFrame(`event: message\ndata: ${JSON.stringify({
+ 				jsonrpc: "2.0",
+ 				id: subscriptionId,
+ 				result: {
+@@ -206,42 +239,85 @@ function createListenRouter(options) {
+ 						[SERVER_INFO_META_KEY]: serverInfo
+ 					}
+ 				}
+-			})}\n\n`);
+-			closed = true;
++			})}\n\n`)) return;
++			cleanup();
+ 			try {
+-				unsubscribe?.();
++				controller.close();
+ 			} catch (error) {
+-				onerror?.(error instanceof Error ? error : new Error(String(error)));
++				reportError(error);
++			}
++		};
++		const pump = () => {
++			if (closed) return;
++			if (acknowledgement !== void 0) {
++				const ack = acknowledgement;
++				acknowledgement = void 0;
++				writeNotification(ack.method, ack.params);
++				return;
++			}
++			if (abortRequested) {
++				finish(false);
++				return;
++			}
++			if (pendingError !== void 0 && controller.desiredSize > 0) {
++				const error = pendingError;
++				cleanup();
++				try {
++					controller.error(error);
++				} catch (controllerError) {
++					reportError(controllerError);
++				}
++				reportError(error);
++				return;
++			}
++			if (pendingNotifications.length > 0 && controller.desiredSize > 0) {
++				const notification = pendingNotifications.shift();
++				writeNotification(notification.method, notification.params);
++				return;
++			}
++			if (closeRequested && pendingNotifications.length === 0 && controller.desiredSize > 0) {
++				finish(true);
++				return;
++			}
++			if (keepAlivePending && controller.desiredSize > 0) {
++				keepAlivePending = false;
++				writeFrame(": keepalive\n\n");
+ 			}
+-			if (keepAliveTimer !== void 0) clearInterval(keepAliveTimer);
+-			abortCleanup?.();
+-			open.delete(teardown);
+-			try {
+-				controller.close();
+-			} catch {}
++		};
++		teardown = (graceful) => {
++			if (closed) return;
++			if (graceful) closeRequested = true;
++			else abortRequested = true;
+ 		};
+ 		const readable = new ReadableStream({
+ 			start(streamController) {
+ 				controller = streamController;
+-				const ack = stampSubscriptionId({
+-					method: "notifications/subscriptions/acknowledged",
+-					params: { notifications: honored }
+-				}, subscriptionId);
+-				writeNotification(ack.method, ack.params);
++				open.add(teardown);
+ 				if (Object.keys(honored).length === 0) {
+-					teardown(true);
+-					return;
++					closeRequested = true;
++				} else {
++					try {
++						unsubscribe = bus.subscribe((event) => {
++							if (closed || closeRequested || abortRequested || pendingError !== void 0 || !listenFilterAccepts(honored, event)) return;
++							if (pendingNotifications.length >= maxPendingNotifications) {
++								pendingError = new Error(`subscriptions/listen notification queue overflow (limit ${maxPendingNotifications})`);
++								return;
++							}
++							const notification = stampSubscriptionId(serverEventToNotification(event), subscriptionId);
++							pendingNotifications.push(notification);
++						});
++					} catch (error) {
++						pendingError = error instanceof Error ? error : new Error(String(error));
++					}
+ 				}
+-				unsubscribe = bus.subscribe((event) => {
+-					if (closed || !listenFilterAccepts(honored, event)) return;
+-					const note = stampSubscriptionId(serverEventToNotification(event), subscriptionId);
+-					writeNotification(note.method, note.params);
++				keepAliveTimer = armSseKeepAlive(keepAliveMs, () => {
++					keepAlivePending = true;
+ 				});
+-				keepAliveTimer = armSseKeepAlive(keepAliveMs, () => writeFrame(": keepalive\n\n"));
+-				open.add(teardown);
++				notificationPumpTimer = setInterval(pump, notificationPumpMs);
++				notificationPumpTimer.unref?.();
+ 			},
+ 			cancel() {
+-				teardown(false);
++				cleanup();
+ 			}
+ 		});
+ 		if (signal !== void 0) if (signal.aborted) teardown(false);
+diff --git a/node_modules/@modelcontextprotocol/server/dist/listenRouter-Dcw_aIh6.cjs b/node_modules/@modelcontextprotocol/server/dist/listenRouter-Dcw_aIh6.cjs
+index a938cdc..e1b70e0 100644
+--- a/node_modules/@modelcontextprotocol/server/dist/listenRouter-Dcw_aIh6.cjs
++++ b/node_modules/@modelcontextprotocol/server/dist/listenRouter-Dcw_aIh6.cjs
+@@ -128,6 +128,8 @@ function serverEventToNotification(event) {
+ //#region src/server/listenRouter.ts
+ /** Default capacity guard: refuse a new subscription when this many are already open. */
+ const DEFAULT_MAX_SUBSCRIPTIONS = 1024;
++const DEFAULT_NOTIFICATION_PUMP_MS = 25;
++const DEFAULT_MAX_PENDING_NOTIFICATIONS = 64;
+ function jsonRpcError(id, code, message) {
+ 	return Response.json({
+ 		jsonrpc: "2.0",
+@@ -165,6 +167,8 @@ function createListenRouter(options) {
+ 	const { bus, onerror } = options;
+ 	const maxSubscriptions = options.maxSubscriptions ?? DEFAULT_MAX_SUBSCRIPTIONS;
+ 	const keepAliveMs = options.keepAliveMs ?? require_mcp.DEFAULT_SSE_KEEP_ALIVE_MS;
++	const notificationPumpMs = options.notificationPumpMs ?? DEFAULT_NOTIFICATION_PUMP_MS;
++	const maxPendingNotifications = options.maxPendingNotifications ?? DEFAULT_MAX_PENDING_NOTIFICATIONS;
+ 	const open = /* @__PURE__ */ new Set();
+ 	function serve(message, signal, capabilities, serverInfo) {
+ 		if (open.size >= maxSubscriptions) {
+@@ -180,25 +184,54 @@ function createListenRouter(options) {
+ 		let closed = false;
+ 		let unsubscribe;
+ 		let keepAliveTimer;
++		let notificationPumpTimer;
+ 		let abortCleanup;
+-		const writeFrame = (frame) => {
++		let acknowledgement = stampSubscriptionId({
++			method: "notifications/subscriptions/acknowledged",
++			params: { notifications: honored }
++		}, subscriptionId);
++		let keepAlivePending = false;
++		let closeRequested = false;
++		let abortRequested = false;
++		let pendingError;
++		const pendingNotifications = [];
++		let teardown;
++		const reportError = (error) => {
++			try {
++				onerror?.(error instanceof Error ? error : new Error(String(error)));
++			} catch {}
++		};
++		const cleanup = () => {
+ 			if (closed) return;
++			closed = true;
+ 			try {
+-				controller.enqueue(encoder.encode(frame));
++				unsubscribe?.();
+ 			} catch (error) {
+-				onerror?.(error instanceof Error ? error : new Error(String(error)));
++				reportError(error);
+ 			}
++			if (keepAliveTimer !== void 0) clearInterval(keepAliveTimer);
++			if (notificationPumpTimer !== void 0) clearInterval(notificationPumpTimer);
++			abortCleanup?.();
++			open.delete(teardown);
+ 		};
+-		const writeNotification = (method, params) => {
+-			writeFrame(`event: message\ndata: ${JSON.stringify({
+-				jsonrpc: "2.0",
+-				method,
+-				params
+-			})}\n\n`);
++		const writeFrame = (frame) => {
++			if (closed) return false;
++			try {
++				controller.enqueue(encoder.encode(frame));
++				return true;
++			} catch (error) {
++				cleanup();
++				reportError(error);
++				return false;
++			}
+ 		};
+-		const teardown = (graceful) => {
+-			if (closed) return;
+-			if (graceful) writeFrame(`event: message\ndata: ${JSON.stringify({
++		const writeNotification = (method, params) => writeFrame(`event: message\ndata: ${JSON.stringify({
++			jsonrpc: "2.0",
++			method,
++			params
++		})}\n\n`);
++		const finish = (graceful) => {
++			if (graceful && !writeFrame(`event: message\ndata: ${JSON.stringify({
+ 				jsonrpc: "2.0",
+ 				id: subscriptionId,
+ 				result: {
+@@ -208,42 +241,85 @@ function createListenRouter(options) {
+ 						[_modelcontextprotocol_core_internal.SERVER_INFO_META_KEY]: serverInfo
+ 					}
+ 				}
+-			})}\n\n`);
+-			closed = true;
++			})}\n\n`)) return;
++			cleanup();
+ 			try {
+-				unsubscribe?.();
++				controller.close();
+ 			} catch (error) {
+-				onerror?.(error instanceof Error ? error : new Error(String(error)));
++				reportError(error);
++			}
++		};
++		const pump = () => {
++			if (closed) return;
++			if (acknowledgement !== void 0) {
++				const ack = acknowledgement;
++				acknowledgement = void 0;
++				writeNotification(ack.method, ack.params);
++				return;
++			}
++			if (abortRequested) {
++				finish(false);
++				return;
++			}
++			if (pendingError !== void 0 && controller.desiredSize > 0) {
++				const error = pendingError;
++				cleanup();
++				try {
++					controller.error(error);
++				} catch (controllerError) {
++					reportError(controllerError);
++				}
++				reportError(error);
++				return;
++			}
++			if (pendingNotifications.length > 0 && controller.desiredSize > 0) {
++				const notification = pendingNotifications.shift();
++				writeNotification(notification.method, notification.params);
++				return;
++			}
++			if (closeRequested && pendingNotifications.length === 0 && controller.desiredSize > 0) {
++				finish(true);
++				return;
++			}
++			if (keepAlivePending && controller.desiredSize > 0) {
++				keepAlivePending = false;
++				writeFrame(": keepalive\n\n");
+ 			}
+-			if (keepAliveTimer !== void 0) clearInterval(keepAliveTimer);
+-			abortCleanup?.();
+-			open.delete(teardown);
+-			try {
+-				controller.close();
+-			} catch {}
++		};
++		teardown = (graceful) => {
++			if (closed) return;
++			if (graceful) closeRequested = true;
++			else abortRequested = true;
+ 		};
+ 		const readable = new ReadableStream({
+ 			start(streamController) {
+ 				controller = streamController;
+-				const ack = stampSubscriptionId({
+-					method: "notifications/subscriptions/acknowledged",
+-					params: { notifications: honored }
+-				}, subscriptionId);
+-				writeNotification(ack.method, ack.params);
++				open.add(teardown);
+ 				if (Object.keys(honored).length === 0) {
+-					teardown(true);
+-					return;
++					closeRequested = true;
++				} else {
++					try {
++						unsubscribe = bus.subscribe((event) => {
++							if (closed || closeRequested || abortRequested || pendingError !== void 0 || !listenFilterAccepts(honored, event)) return;
++							if (pendingNotifications.length >= maxPendingNotifications) {
++								pendingError = new Error(`subscriptions/listen notification queue overflow (limit ${maxPendingNotifications})`);
++								return;
++							}
++							const notification = stampSubscriptionId(serverEventToNotification(event), subscriptionId);
++							pendingNotifications.push(notification);
++						});
++					} catch (error) {
++						pendingError = error instanceof Error ? error : new Error(String(error));
++					}
+ 				}
+-				unsubscribe = bus.subscribe((event) => {
+-					if (closed || !listenFilterAccepts(honored, event)) return;
+-					const note = stampSubscriptionId(serverEventToNotification(event), subscriptionId);
+-					writeNotification(note.method, note.params);
++				keepAliveTimer = require_mcp.armSseKeepAlive(keepAliveMs, () => {
++					keepAlivePending = true;
+ 				});
+-				keepAliveTimer = require_mcp.armSseKeepAlive(keepAliveMs, () => writeFrame(": keepalive\n\n"));
+-				open.add(teardown);
++				notificationPumpTimer = setInterval(pump, notificationPumpMs);
++				notificationPumpTimer.unref?.();
+ 			},
+ 			cancel() {
+-				teardown(false);
++				cleanup();
+ 			}
+ 		});
+ 		if (signal !== void 0) if (signal.aborted) teardown(false);
